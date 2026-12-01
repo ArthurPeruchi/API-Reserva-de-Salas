@@ -162,6 +162,30 @@ python -m pytest tests/test_security.py tests/test_seed.py
 
 Os testes executam migrations e `python -m app.seed` duas vezes em um banco temporário, consultam o hash salvo e verificam a senha com bcrypt, além de conferir a ausência de duplicatas e a preservação de dados existentes. O `.env` e o banco local são ignorados pelo Git. Os testes adicionais do CRUD de salas ficam para quando suas rotas estiverem disponíveis.
 
+## Cadastro de usuários — Semana 17
+
+O cadastro está disponível em `POST /api/register`, com os campos `name`, `email` e `password`. A rota é pública e cria o usuário com papel `user`.
+
+```json
+{
+  "name": "Jorge",
+  "email": "jorge@example.com",
+  "password": "SenhaDev123!"
+}
+```
+
+O sucesso retorna HTTP 201 com `id`, `name`, `email` e `role`. O nome tem os espaços das extremidades removidos e deve conter entre 1 e 150 caracteres. O e-mail é validado e salvo em letras minúsculas. O cadastro verifica e-mails existentes sem distinguir maiúsculas e minúsculas, incluindo registros antigos. A senha aceita de 1 a 72 bytes em UTF-8, seguindo a função bcrypt já existente em `app/core/security.py`. Campos adicionais, como `role`, são rejeitados.
+
+O banco recebe somente o hash da senha. O schema `UserRead` limita os campos devolvidos na resposta. E-mail repetido retorna HTTP 409 e dados inválidos retornam HTTP 422, com os campos `status`, `message` e, na validação, `errors`. O tratamento de erros reutiliza `app/exceptions.py` e `app/controllers/error_handlers.py` da branch `feat/response-validation` do grupo.
+
+A consulta e a inserção ficam em `app/repositories/user_repository.py`. O fluxo do cadastro fica em `app/usecases/register_user.py`, incluindo o rollback e o tratamento da restrição UNIQUE caso outro cadastro com o mesmo e-mail seja confirmado após a consulta inicial.
+
+Após configurar o `.env` e executar `python -m alembic upgrade head`, inicie a API e teste a rota pelo Swagger em `/docs`.
+
+```powershell
+python -m pytest tests/test_register.py
+```
+
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
