@@ -25,7 +25,7 @@ pip install -r requirements.txt
 
 # 4. Configurar as variáveis de ambiente
 copy .env.example .env        # Linux/macOS: cp .env.example .env
-# Depois edite o arquivo .env, preenchendo DATABASE_URL, ADMIN_EMAIL e ADMIN_PASSWORD
+# Depois edite o arquivo .env, preenchendo DATABASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD e JWT_SECRET
 
 # 5. Aplicar as migrations e cadastrar os dados de desenvolvimento
 python -m alembic upgrade head
@@ -68,7 +68,7 @@ app/
   repositories/        # acesso ao banco (consultas com SQLAlchemy)
   models/              # tabelas do banco (SQLAlchemy)
   schemas/             # modelos Pydantic de entrada e saída
-  infrastructure/      # detalhes técnicos: config e banco
+  infrastructure/      # detalhes técnicos: config, banco e tokens JWT
 alembic/               # migrations
 tests/                 # testes automatizados
 ```
@@ -161,6 +161,32 @@ python -m pytest tests/test_security.py tests/test_seed.py
 ```
 
 Os testes executam migrations e `python -m app.seed` duas vezes em um banco temporário, consultam o hash salvo e verificam a senha com bcrypt, além de conferir a ausência de duplicatas e a preservação de dados existentes. O `.env` e o banco local são ignorados pelo Git. Os testes adicionais do CRUD de salas ficam para quando suas rotas estiverem disponíveis.
+
+## **Tokens JWT**
+
+O serviço `app/infrastructure/jwt_service.py` gera e valida os tokens de acesso com PyJWT, usando HS256. Ele não conhece HTTP: quem expõe as rotas (login e autenticação) decide a resposta.
+
+| Variável | Padrão | Descrição |
+| --- | --- | --- |
+| JWT_SECRET | (obrigatória para usar tokens) | Chave de assinatura com pelo menos 32 bytes |
+| JWT_EXPIRE_MINUTES | 60 | Validade do token, de 1 a 1440 minutos |
+
+Gere um segredo próprio, nunca o reaproveite entre ambientes:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+| Função | Retorno | Erros |
+| --- | --- | --- |
+| `create_access_token(user_id, role)` | token em texto | `ValueError` para id não positivo ou papel fora de `user`/`admin` |
+| `decode_access_token(token)` | `TokenPayload(user_id, role, expires_at)` | `InvalidTokenError` com `message` "Token expirado." ou "Token inválido." |
+
+O token carrega `sub` (id do usuário, em texto), `role`, `iat` e `exp`. A validação exige essas quatro claims, aceita somente HS256 (tokens com `alg: none` ou outro algoritmo são recusados) e confere que `sub` é um inteiro positivo e `role` um papel conhecido. Sem `JWT_SECRET`, ou com menos de 32 bytes, as duas funções lançam `JWTConfigError`, que é um erro de configuração do servidor (500), e não do cliente.
+
+```powershell
+python -m pytest tests/test_jwt_service.py
+```
 
 ## **Fluxo de trabalho no Git**
 
