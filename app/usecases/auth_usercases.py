@@ -10,7 +10,7 @@ from app.infrastructure.jwt_service import create_access_token
 
 INVALID_CREDENTIALS = "E-mail ou senha inválidos."
 
-_DUMMY_HASH = hash_password("senha-falsa-para-tempo-constante")
+_DUMMY_HASH = hash_password("senha-falsa-falsa-muito-falsa")
 
 
 def authenticate_user(session: Session, email: str, password: str) -> User:

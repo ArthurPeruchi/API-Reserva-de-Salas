@@ -299,6 +299,29 @@ O token carrega `sub` (id do usuário, em texto), `role`, `iat` e `exp`. A valid
 python -m pytest tests/test_jwt_service.py
 ```
 
+## Login de usuários
+
+O login está disponível em `POST /api/auth/login`, com os campos `email` e `password`. A rota é pública e devolve um token JWT, gerado pelo serviço descrito em **Tokens JWT**.
+
+```json
+{
+  "email": "jorge@example.com",
+  "password": "SenhaDev123!"
+}
+```
+
+O sucesso retorna HTTP 200 com `access_token`, `token_type` (`bearer`) e `expires_in`, a validade em segundos. O e-mail é comparado sem distinguir maiúsculas e minúsculas. Senhas acima de 72 bytes em UTF-8 nunca coincidem com um hash bcrypt, então retornam HTTP 401.
+
+Senha incorreta e e-mail inexistente retornam a mesma resposta, HTTP 401 com "E-mail ou senha inválidos.", e o bcrypt roda nos dois casos, para que nem a mensagem nem o tempo de resposta revelem quais e-mails estão cadastrados. Dados inválidos retornam HTTP 422 e JSON malformado retorna HTTP 400, no mesmo formato de erro do cadastro. `UnauthorizedError` e `ForbiddenError` foram adicionados a `app/exceptions.py`.
+
+Nas rotas protegidas, envie `Authorization: Bearer <access_token>`. A dependência `get_current_user`, em `app/controllers/dependencies.py`, valida o token e carrega o usuário no banco a cada requisição, então o `role` vem sempre do banco e uma mudança de papel vale imediatamente. `require_admin` reutiliza essa validação e exige o papel `admin`. Token ausente, inválido, expirado ou de um usuário removido retorna HTTP 401 com `WWW-Authenticate: Bearer`, e papel insuficiente retorna HTTP 403. `GET /api/auth/me` devolve `id`, `name`, `email` e `role` do usuário autenticado.
+
+Não há logout nem revogação: o token vale até expirar. A autenticação fica em `app/usecases/auth_usercases.py` e a rota em `app/controllers/auth.py`.
+
+```powershell
+python -m pytest tests/test_login.py
+```
+
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
