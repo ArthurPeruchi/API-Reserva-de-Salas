@@ -1,12 +1,13 @@
 from fastapi import APIRouter, Depends, Response, status
 
-from app.controllers.dependencies import DbSession, get_pagination, require_admin
+from app.controllers.dependencies import DbSession, get_current_user, get_pagination, require_admin
 from app.schemas.common import Page, PaginationParams
 from app.schemas.room import RoomIn, RoomOut
 from app.usecases import room_usecases
 
 router = APIRouter(prefix="/api/rooms", tags=["Salas"])
 
+AUTHENTICATED = [Depends(get_current_user)]
 ADMIN_ONLY = [Depends(require_admin)]
 
 
@@ -19,7 +20,7 @@ def list_rooms(
     return Page(data=items, page=pagination.page, size=pagination.size, total=total)
 
 
-@router.get("/{room_id}", response_model=RoomOut)
+@router.get("/{room_id}", response_model=RoomOut, dependencies=AUTHENTICATED)
 def get_room(room_id: int, session: DbSession):
     return room_usecases.get_room(session, room_id)
 

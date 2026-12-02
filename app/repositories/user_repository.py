@@ -12,3 +12,6 @@ def add_user(session: Session, *, name: str, email: str, password_hash: str) -> 
     user = User(name=name, email=email, password_hash=password_hash, role="user")
     session.add(user)
     return user
+
+def get_by_id(session: Session, user_id: int) -> User | None:
+    return session.get(User, user_id)

@@ -86,7 +86,7 @@ def translate_validation_message(detail: dict) -> str:
         return original_message
 
 async def handle_app_error(request: Request, exc: AppError) -> JSONResponse:
-    return build_error_response(exc.status_code, exc.message)
+    return build_error_response(exc.status_code, exc.message, headers=exc.headers)
 
 async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     details = exc.errors()

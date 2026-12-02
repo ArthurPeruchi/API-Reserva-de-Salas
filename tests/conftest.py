@@ -1,6 +1,7 @@
 import os
 
 os.environ["DATABASE_URL"] = "sqlite://"
+os.environ["JWT_SECRET"] = "segredo-apenas-para-testes-com-32-bytes-ou-mais"
 
 import pytest
 from fastapi.testclient import TestClient
