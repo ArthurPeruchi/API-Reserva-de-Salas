@@ -48,9 +48,29 @@ O banco de dados SQLite (`reservas.db`) é criado localmente na raiz do projeto,
 
 ## **Testes**
 
+Com o ambiente virtual ativo, rode a suíte completa na raiz do projeto:
+
 ```powershell
 python -m pytest
 ```
+
+Para rodar só um arquivo ou só os testes cujo nome contém uma palavra:
+
+```powershell
+python -m pytest tests/test_login.py
+python -m pytest -k jwt
+```
+
+| Arquivo | O que cobre |
+| --- | --- |
+| `test_database.py` | migrations, e-mail único, chaves estrangeiras e bloqueio de exclusão |
+| `test_health.py` | rota `/api/health` |
+| `test_security.py` | hash e verificação de senhas com bcrypt |
+| `test_seed.py` | seed idempotente, sem duplicatas |
+| `test_jwt_service.py` | geração e validação dos tokens JWT |
+| `test_login.py` | login, proteção de rotas e erros 401/403 |
+
+Os testes não dependem do `.env`, porque o `tests/conftest.py` define um banco SQLite em memória e um `JWT_SECRET` de teste. O GitHub Actions roda a mesma suíte em todo pull request, e o merge só é liberado com o check **Testes** verde.
 
 ## **Arquitetura**
 
@@ -78,7 +98,7 @@ tests/                 # testes automatizados
 | Método | Rota | Acesso | Sucesso |
 | --- | --- | --- | --- |
 | GET | /api/rooms?page=1&size=10 | público | 200 com a lista paginada (veja Paginação) |
-| GET | /api/rooms/{id} | público | 200 com a sala |
+| GET | /api/rooms/{id} | autenticado | 200 com a sala |
 | POST | /api/rooms | admin | 201 com a sala criada |
 | PUT | /api/rooms/{id} | admin | 200 com a sala atualizada |
 | DELETE | /api/rooms/{id} | admin | 204 sem corpo |
@@ -87,11 +107,25 @@ Corpo do POST e do PUT: `{"name": "Sala 101", "capacity": 30, "location": "Bloco
 
 Erros: 404 se a sala não existe, 409 se o nome já está em uso ou se a sala tem reservas, 422 se o payload é inválido.
 
-**Autenticação provisória (Sprint 2):** as rotas de admin leem o cabeçalho `X-User-Id` com o ID de um usuário `admin`. Depois de rodar o seed, use `X-User-Id: 1`. Sem o cabeçalho, ou com um ID inexistente, a resposta é 401. Com um usuário comum, é 403. Na Sprint 3 isso será trocado por JWT em `app/controllers/dependencies.py` (`require_admin`).
+## **Autenticação e autorização**
+
+As rotas protegidas exigem o cabeçalho `Authorization: Bearer <token>`. As rotas públicas são `POST /api/register`, `POST /api/login` e `GET /api/rooms`.
+
+| Situação | Resposta |
+| --- | --- |
+| Sem o cabeçalho, ou com esquema diferente de Bearer | 401 "Não autenticado." |
+| Token malformado ou com assinatura inválida | 401 "Token inválido." |
+| Token expirado | 401 "Token expirado." |
+| Token válido, mas o usuário não existe mais | 401 "Token inválido." |
+| Usuário comum em rota de admin | 403 "Acesso restrito a administradores." |
+
+Toda resposta 401 inclui o cabeçalho `WWW-Authenticate: Bearer`. O papel do usuário (`user` ou `admin`) é lido do banco a cada requisição, não do token: se ele mudar, vale imediatamente, e um administrador rebaixado perde o acesso sem esperar o token expirar.
+
+No Swagger (`/docs`), as rotas protegidas mostram um cadeado. Clique em **Authorize** e cole apenas o token, sem a palavra `Bearer`.
 
 ## **Padrão de respostas e erros**
 
-### **Formato de sucesso:**
+### 1. **Formato de sucesso:**
 
 Padrão adotado para as rotas de CRUD:
 
@@ -103,7 +137,7 @@ Padrão adotado para as rotas de CRUD:
 | Atualizar (`PUT`) | 200 | O recurso atualizado, com todos os campos substituídos |
 | Excluir | 204 | Sem corpo |
 
-### **Formato de erro:**
+### 2. **Formato de erro:**
 
 Toda resposta de erro segue o mesmo corpo JSON:
 
@@ -127,20 +161,20 @@ Erros de validação (422) incluem também a lista `errors`, com o campo e o mot
 }
 ```
 
-### **Códigos de status:**
+### 3. **Códigos de status:**
 
 | Código | Quando acontece |
 | --- | --- |
 | 400 | JSON malformado no corpo da requisição |
-| 401 | Não autenticado ou token inválido (a partir da autenticação) |
-| 403 | Autenticado, mas sem permissão para a ação (a partir da autenticação) |
+| 401 | Não autenticado ou token inválido |
+| 403 | Autenticado, mas sem permissão para a ação |
 | 404 | Recurso ou rota inexistente |
 | 405 | Método HTTP não permitido na rota |
 | 409 | Conflito com o estado atual dos dados, como excluir uma sala que possui reservas |
 | 422 | Dados inválidos (campo ausente, tipo errado, valor fora do limite) |
 | 500 | Erro interno; o detalhe fica no log e não é enviado ao cliente |
 
-### **Paginação:**
+### 4. **Paginação:**
 
 As listagens aceitam os parâmetros de query abaixo:
 
@@ -164,7 +198,7 @@ A resposta traz os itens em `data` e o total de registros no banco em `total`:
 
 Uma página além da última devolve `data` vazio com status 200. Valores inválidos, como `page=0` ou `size=101`, devolvem 422.
 
-## Banco de dados e migrations
+## **Banco de dados e migrations**
 
 O banco usa SQLAlchemy 2 e três tabelas.
 
@@ -174,7 +208,7 @@ O banco usa SQLAlchemy 2 e três tabelas.
 | rooms | id, name, capacity, location |
 | reservations | id, room_id, user_id, start, end, reason |
 
-Cada reserva pertence a um usuário e uma sala. User.reservations e Room.reservations permitem consultar as reservas relacionadas. O seed deve gravar o hash bcrypt em password_hash. O papel aceita user e admin, com user como padrão.
+Cada reserva pertence a um usuário e uma sala. User.reservations e Room.reservations permitem consultar as reservas relacionadas. O seed grava o hash bcrypt em password_hash. O papel aceita user e admin, com user como padrão.
 
 Depois de configurar o .env, aplique a migration antes de subir a API.
 
@@ -186,8 +220,6 @@ python -m alembic current
 A configuração usa get_settings().database_url e ativa PRAGMA foreign_keys=ON em cada conexão SQLite. Engines criados por create_database_engine também recebem essa configuração. Para bancos em memória, StaticPool compartilha a conexão entre as sessões e threads dos testes.
 
 As chaves estrangeiras usam ON DELETE RESTRICT. A exclusão de sala ou usuário com reservas é bloqueada pelo banco. As relationships usam passive_deletes="all" para preservar esse comportamento mesmo com reservas carregadas na sessão.
-
-Na integração do CRUD, o responsável pelo serviço de salas deve responder 409 com a mensagem "A sala possui reservas." quando a exclusão estiver bloqueada. Se o commit lançar IntegrityError, execute session.rollback() antes de reutilizar a sessão. O banco garante a integridade também quando uma reserva é criada durante a tentativa de exclusão.
 
 Para conferir upgrade e downgrade em um banco novo, use um nome de arquivo que ainda não exista.
 
@@ -202,21 +234,12 @@ Remove-Item Env:DATABASE_URL
 
 downgrade base remove as tabelas e todos os seus dados. Os testes de tests/test_database.py usam um banco temporário para verificar o ciclo das migrations, e-mail único, chaves estrangeiras e bloqueio de exclusão com a coleção carregada e descarregada.
 
-```powershell
-python -m pytest
-```
-
 Para alterações futuras, gere uma migration e revise o conteúdo antes de aplicar.
 
 ```powershell
 python -m alembic revision --autogenerate -m "descricao"
 python -m alembic upgrade head
 ```
-
-render_as_batch=True está configurado nos modos online e offline para alterações de tabelas SQLite.
-
-A migration inicial foi escrita manualmente. Na validação do seed, o ciclo de migrations e a suíte de testes também foram executados com sucesso.
-
 
 ## **Seed (dados iniciais)**
 
@@ -243,13 +266,7 @@ A migration `0002` adiciona um índice `UNIQUE` em `rooms.name`, impedindo nomes
 
 Em um banco vazio, a primeira execução informa `1 administrador(es) e 4 sala(s) criados`. A segunda informa `0 administrador(es) e 0 sala(s) criados`. Se faltar uma sala, somente ela será inserida novamente.
 
-```powershell
-python -m pytest tests/test_security.py tests/test_seed.py
-```
-
-Os testes executam migrations e `python -m app.seed` duas vezes em um banco temporário, consultam o hash salvo e verificam a senha com bcrypt, além de conferir a ausência de duplicatas e a preservação de dados existentes. O `.env` e o banco local são ignorados pelo Git. Os testes adicionais do CRUD de salas ficam para quando suas rotas estiverem disponíveis.
-
-## Cadastro de usuários — Semana 17
+## **Cadastro de usuários**
 
 O cadastro está disponível em `POST /api/register`, com os campos `name`, `email` e `password`. A rota é pública e cria o usuário com papel `user`.
 
@@ -263,15 +280,9 @@ O cadastro está disponível em `POST /api/register`, com os campos `name`, `ema
 
 O sucesso retorna HTTP 201 com `id`, `name`, `email` e `role`. O nome tem os espaços das extremidades removidos e deve conter entre 1 e 150 caracteres. O e-mail é validado e salvo em letras minúsculas. O cadastro verifica e-mails existentes sem distinguir maiúsculas e minúsculas, incluindo registros antigos. A senha aceita de 1 a 72 bytes em UTF-8, seguindo a função bcrypt já existente em `app/core/security.py`. Campos adicionais, como `role`, são rejeitados.
 
-O banco recebe somente o hash da senha. O schema `UserRead` limita os campos devolvidos na resposta. E-mail repetido retorna HTTP 409 e dados inválidos retornam HTTP 422, com os campos `status`, `message` e, na validação, `errors`. O tratamento de erros reutiliza `app/exceptions.py` e `app/controllers/error_handlers.py` da branch `feat/response-validation` do grupo.
+O banco recebe somente o hash da senha. O schema `UserRead` limita os campos devolvidos na resposta. E-mail repetido retorna HTTP 409 e dados inválidos retornam HTTP 422, com os campos `status`, `message` e, na validação, `errors`. O tratamento de erros reutiliza `app/exceptions.py` e `app/controllers/error_handlers.py` do grupo.
 
 A consulta e a inserção ficam em `app/repositories/user_repository.py`. O controller fica em `app/controllers/auth_controller.py` e o fluxo do cadastro em `app/usecases/auth_usecases.py`, incluindo o rollback e o tratamento da restrição UNIQUE caso outro cadastro com o mesmo e-mail seja confirmado após a consulta inicial.
-
-Após configurar o `.env` e executar `python -m alembic upgrade head`, inicie a API e teste a rota pelo Swagger em `/docs`.
-
-```powershell
-python -m pytest tests/test_register.py
-```
 
 ## **Tokens JWT**
 
@@ -295,13 +306,9 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 O token carrega `sub` (id do usuário, em texto), `role`, `iat` e `exp`. A validação exige essas quatro claims, aceita somente HS256 (tokens com `alg: none` ou outro algoritmo são recusados) e confere que `sub` é um inteiro positivo e `role` um papel conhecido. Sem `JWT_SECRET`, ou com menos de 32 bytes, as duas funções lançam `JWTConfigError`, que é um erro de configuração do servidor (500), e não do cliente.
 
-```powershell
-python -m pytest tests/test_jwt_service.py
-```
+## **Login de usuários**
 
-## Login de usuários
-
-O login está disponível em `POST /api/auth/login`, com os campos `email` e `password`. A rota é pública e devolve um token JWT, gerado pelo serviço descrito em **Tokens JWT**.
+O login está disponível em `POST /api/login`, com os campos `email` e `password`. A rota é pública e devolve um token JWT, gerado pelo serviço descrito em **Tokens JWT**.
 
 ```json
 {
@@ -312,15 +319,11 @@ O login está disponível em `POST /api/auth/login`, com os campos `email` e `pa
 
 O sucesso retorna HTTP 200 com `access_token`, `token_type` (`bearer`) e `expires_in`, a validade em segundos. O e-mail é comparado sem distinguir maiúsculas e minúsculas. Senhas acima de 72 bytes em UTF-8 nunca coincidem com um hash bcrypt, então retornam HTTP 401.
 
-Senha incorreta e e-mail inexistente retornam a mesma resposta, HTTP 401 com "E-mail ou senha inválidos.", e o bcrypt roda nos dois casos, para que nem a mensagem nem o tempo de resposta revelem quais e-mails estão cadastrados. Dados inválidos retornam HTTP 422 e JSON malformado retorna HTTP 400, no mesmo formato de erro do cadastro. `UnauthorizedError` e `ForbiddenError` foram adicionados a `app/exceptions.py`.
+Senha incorreta e e-mail inexistente retornam a mesma resposta, HTTP 401 com "E-mail ou senha inválidos.", e o bcrypt roda nos dois casos, para que nem a mensagem nem o tempo de resposta revelem quais e-mails estão cadastrados. Dados inválidos retornam HTTP 422 e JSON malformado retorna HTTP 400, no mesmo formato de erro do cadastro.
 
 Nas rotas protegidas, envie `Authorization: Bearer <access_token>`. A dependência `get_current_user`, em `app/controllers/dependencies.py`, valida o token e carrega o usuário no banco a cada requisição, então o `role` vem sempre do banco e uma mudança de papel vale imediatamente. `require_admin` reutiliza essa validação e exige o papel `admin`. Token ausente, inválido, expirado ou de um usuário removido retorna HTTP 401 com `WWW-Authenticate: Bearer`, e papel insuficiente retorna HTTP 403. `GET /api/auth/me` devolve `id`, `name`, `email` e `role` do usuário autenticado.
 
-Não há logout nem revogação: o token vale até expirar. A autenticação fica em `app/usecases/auth_usercases.py` e a rota em `app/controllers/auth.py`.
-
-```powershell
-python -m pytest tests/test_login.py
-```
+Não há logout nem revogação: o token vale até expirar. A autenticação fica em `app/usecases/auth_usecases.py` e as rotas em `app/controllers/auth_controller.py`.
 
 ## **Fluxo de trabalho no Git**
 
