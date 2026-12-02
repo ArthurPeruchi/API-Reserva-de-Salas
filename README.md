@@ -265,13 +265,9 @@ O sucesso retorna HTTP 201 com `id`, `name`, `email` e `role`. O nome tem os esp
 
 O banco recebe somente o hash da senha. O schema `UserRead` limita os campos devolvidos na resposta. E-mail repetido retorna HTTP 409 e dados inválidos retornam HTTP 422, com os campos `status`, `message` e, na validação, `errors`. O tratamento de erros reutiliza `app/exceptions.py` e `app/controllers/error_handlers.py` da branch `feat/response-validation` do grupo.
 
-A consulta e a inserção ficam em `app/repositories/user_repository.py`. O fluxo do cadastro fica em `app/usecases/register_user.py`, incluindo o rollback e o tratamento da restrição UNIQUE caso outro cadastro com o mesmo e-mail seja confirmado após a consulta inicial.
+A consulta e a inserção ficam em `app/repositories/user_repository.py`. O controller fica em `app/controllers/auth_controller.py` e o fluxo do cadastro em `app/usecases/auth_usecases.py`, incluindo o rollback e o tratamento da restrição UNIQUE caso outro cadastro com o mesmo e-mail seja confirmado após a consulta inicial.
 
 Após configurar o `.env` e executar `python -m alembic upgrade head`, inicie a API e teste a rota pelo Swagger em `/docs`.
-
-```powershell
-python -m pytest tests/test_register.py
-```
 
 ## **Fluxo de trabalho no Git**
 
