@@ -10,10 +10,10 @@ from app.infrastructure.config import get_settings
 from app.infrastructure.database import Base, create_database_engine, get_db
 from app.main import create_app
 from app.models import User
-from app.usecases import auth_usercases
+from app.usecases import auth_usecases
 from app.infrastructure.jwt_service import create_access_token, decode_access_token 
 
-LOGIN_URL = "/api/auth/login"
+LOGIN_URL = "/api/login"
 ME_URL = "/api/auth/me"
 REGISTER_URL = "/api/register"
 
@@ -173,14 +173,14 @@ def test_unknown_email_returns_same_response_as_wrong_password(login_client):
 def test_unknown_email_still_verifies_a_password(login_client, monkeypatch):
     """O bcrypt roda mesmo sem usuário, para o tempo de resposta não revelar e-mails."""
     client, _ = login_client
-    original = auth_usercases.verify_password
+    original = auth_usecases.verify_password
     calls = []
 
     def spy(password, password_hash):
         calls.append(password_hash)
         return original(password, password_hash)
 
-    monkeypatch.setattr(auth_usercases, "verify_password", spy)
+    monkeypatch.setattr(auth_usecases, "verify_password", spy)
 
     response = login(client, email="ninguem@example.com")
 
