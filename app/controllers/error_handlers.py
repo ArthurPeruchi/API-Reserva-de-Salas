@@ -40,6 +40,7 @@ VALIDATION_MESSAGES = {
     "datetime_type": "Data e hora inválidas. Use o formato ISO 8601.",
     "datetime_parsing": "Data e hora inválidas. Use o formato ISO 8601.",
     "datetime_from_date_parsing": "Data e hora inválidas. Use o formato ISO 8601.",
+    "timezone_aware": "Informe o fuso horário, por exemplo 2026-12-10T14:00:00-03:00."
 }
 
 def build_error_response(
