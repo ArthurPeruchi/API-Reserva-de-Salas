@@ -1,10 +1,11 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Text
+from sqlalchemy import ForeignKey, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.infrastructure.database import Base
+from app.infrastructure.utc_datetime import UtcDateTime
 
 if TYPE_CHECKING:
     from .room import Room
@@ -23,8 +24,8 @@ class Reservation(Base):
         ForeignKey("users.id", name="fk_reservations_user", ondelete="RESTRICT"),
         index=True,
     )
-    start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    start: Mapped[datetime] = mapped_column(UtcDateTime)
+    end: Mapped[datetime] = mapped_column(UtcDateTime)
     reason: Mapped[str] = mapped_column(Text)
 
     room: Mapped["Room"] = relationship(back_populates="reservations")
