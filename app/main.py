@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
-from app.controllers import auth_controller, room_controller
+from app.controllers import auth_controller, reservation_controller, room_controller
 from app.controllers.error_handlers import register_error_handlers
 
 
@@ -19,6 +19,7 @@ def create_app() -> FastAPI:
         return {"status": "ok"}
 
     app.include_router(room_controller.router)
+    app.include_router(reservation_controller.router)
 
     return app
 
