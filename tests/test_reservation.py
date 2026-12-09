@@ -193,11 +193,11 @@ def test_list_returns_only_own_reservations(client, db_session, reservation_setu
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"items", "total", "page", "size"}
+    assert set(body) == {"data", "total", "page", "size"}
     assert body["total"] == 2
-    assert {item["id"] for item in body["items"]} == own_ids
-    assert all(item["user_id"] == user.id for item in body["items"])
-    assert all(set(item) == RESERVATION_FIELDS for item in body["items"])
+    assert {item["id"] for item in body["data"]} == own_ids
+    assert all(item["user_id"] == user.id for item in body["data"])
+    assert all(set(item) == RESERVATION_FIELDS for item in body["data"])
 
 
 def test_list_ignores_user_id_in_query_string(client, db_session, reservation_setup, other_user):
@@ -208,7 +208,7 @@ def test_list_ignores_user_id_in_query_string(client, db_session, reservation_se
     response = client.get(LIST_URL, params={"user_id": other_user.id}, headers=headers)
 
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()["items"]] == [own.id]
+    assert [item["id"] for item in response.json()["data"]] == [own.id]
 
 
 def test_list_is_empty_for_user_without_reservations(
@@ -221,7 +221,7 @@ def test_list_is_empty_for_user_without_reservations(
 
     assert response.status_code == 200
     assert response.json() == {
-        "items": [], "total": 0, "page": 1, "size": DEFAULT_PAGE_SIZE,
+        "data": [], "total": 0, "page": 1, "size": DEFAULT_PAGE_SIZE,
     }
 
 
@@ -234,7 +234,7 @@ def test_list_orders_most_recent_start_first(client, db_session, reservation_set
 
     response = client.get(LIST_URL, headers=headers)
 
-    assert [item["id"] for item in response.json()["items"]] == [
+    assert [item["id"] for item in response.json()["data"]] == [
         newest.id, middle.id, oldest.id,
     ]
 
@@ -247,7 +247,7 @@ def test_list_breaks_ties_by_newest_id(client, db_session, reservation_setup):
 
     response = client.get(LIST_URL, headers=headers)
 
-    assert [item["id"] for item in response.json()["items"]] == [second.id, first.id]
+    assert [item["id"] for item in response.json()["data"]] == [second.id, first.id]
 
 
 def test_list_paginates_without_repeating_or_skipping(client, db_session, reservation_setup):
@@ -261,14 +261,14 @@ def test_list_paginates_without_repeating_or_skipping(client, db_session, reserv
 
     first_page = client.get(LIST_URL, params={"page": 1, "size": 2}, headers=headers).json()
     assert (first_page["total"], first_page["page"], first_page["size"]) == (5, 1, 2)
-    assert len(first_page["items"]) == 2
+    assert len(first_page["data"]) == 2
 
     collected = []
     for page in (1, 2, 3):
         response = client.get(LIST_URL, params={"page": page, "size": 2}, headers=headers)
         assert response.status_code == 200
         assert response.json()["total"] == 5
-        collected += [item["id"] for item in response.json()["items"]]
+        collected += [item["id"] for item in response.json()["data"]]
 
     assert collected == expected_order
 
@@ -280,7 +280,7 @@ def test_list_page_beyond_the_end_is_empty(client, db_session, reservation_setup
     response = client.get(LIST_URL, params={"page": 99}, headers=headers)
 
     assert response.status_code == 200
-    assert response.json() == {"items": [], "total": 1, "page": 99, "size": DEFAULT_PAGE_SIZE}
+    assert response.json() == {"data": [], "total": 1, "page": 99, "size": DEFAULT_PAGE_SIZE}
 
 
 @pytest.mark.parametrize("params, field", [
@@ -319,7 +319,7 @@ def test_created_reservation_appears_in_list_and_detail(client, reservation_setu
     detail = client.get(f"{LIST_URL}/{created['id']}", headers=headers)
 
     assert listed["total"] == 1
-    assert listed["items"] == [created]
+    assert listed["data"] == [created]
     assert detail.status_code == 200
     assert detail.json() == created
 

@@ -39,9 +39,3 @@ class ReservationOut(BaseModel):
     start: datetime
     end: datetime
     reason: str
-
-class ReservationPage(BaseModel):
-    items: list[ReservationOut]
-    total: int
-    page: int
-    size: int
