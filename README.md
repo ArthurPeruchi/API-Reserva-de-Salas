@@ -325,6 +325,37 @@ Nas rotas protegidas, envie `Authorization: Bearer <access_token>`. A dependênc
 
 Não há logout nem revogação: o token vale até expirar. A autenticação fica em `app/usecases/auth_usecases.py` e as rotas em `app/controllers/auth_controller.py`.
 
+## Cadastro de reservas — Semana 18
+
+`POST /api/reservations` cadastra uma reserva para o usuário autenticado. Envie `Authorization: Bearer <access_token>` e um corpo como este, usando uma sala existente e datas futuras com fuso horário.
+
+```json
+{
+  "room_id": 1,
+  "start": "2027-01-15T14:00:00-03:00",
+  "end": "2027-01-15T15:00:00-03:00",
+  "reason": "Apresentação do projeto"
+}
+```
+
+O usuário responsável vem do token validado e da consulta ao banco. O schema rejeita `user_id` enviado no corpo. O controller reutiliza `CurrentUser`, `DbSession`, `ReservationIn` e `ReservationOut` do grupo. O caso de uso em `app/usecases/reservation_usecases.py` verifica a existência da sala antes de gravar e confirma a transação. Uma falha de integridade provoca rollback e HTTP 409.
+
+| Resultado | HTTP |
+| --- | --- |
+| Reserva cadastrada, com id, room_id, user_id, start, end e reason | 201 |
+| Token ausente ou inválido | 401 |
+| Sala inexistente | 404 |
+| Alteração concorrente que impede a inserção por integridade | 409 |
+| Campos inválidos, datas sem fuso, início no passado ou fim até o início | 422 |
+
+As validações e a normalização dos horários para UTC reutilizam a entrega da branch `feat/reservation-validation`. Esta implementação parte dessa branch, correspondente ao PR #11. O bloqueio de sobreposição de horários depende da integração da entrega do Davi.
+
+```powershell
+python -m pytest tests/test_reservation_create.py
+```
+
+Os testes do cadastro verificam persistência, vínculo com o usuário autenticado, UTC, validação, autenticação, sala inexistente e recuperação após falha de integridade.
+
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
