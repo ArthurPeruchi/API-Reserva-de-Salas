@@ -348,7 +348,7 @@ O usuário responsável vem do token validado e da consulta ao banco. O schema r
 | Alteração concorrente que impede a inserção por integridade | 409 |
 | Campos inválidos, datas sem fuso, início no passado ou fim até o início | 422 |
 
-As validações e a normalização dos horários para UTC reutilizam a entrega da branch `feat/reservation-validation`. Esta implementação parte dessa branch, correspondente ao PR #11. O bloqueio de sobreposição de horários depende da integração da entrega do Davi.
+As validações e a normalização dos horários para UTC reutilizam a entrega da branch `feat/reservation-validation`. Esta implementação parte dessa branch, correspondente ao PR #11. O bloqueio de sobreposição está integrado ao cadastro nesta branch, conforme a regra descrita abaixo.
 
 ```powershell
 python -m pytest tests/test_reservation_create.py
@@ -398,6 +398,85 @@ Para testar pelo Swagger em `/docs`, faça o login, use o botão **Authorize** e
 python -m pytest tests/test_reservations.py
 ```
 
+## Conflitos de reservas — Semana 18 (Davi)
+
+O cadastro retorna HTTP 409 com `{"status": 409, "message": "A sala já possui uma reserva nesse intervalo."}`
+quando há sobreposição com uma reserva existente da mesma sala. A regra vale para qualquer usuário,
+inclusive administradores, e não depende do responsável pela reserva existente.
+
+Há conflito quando as três condições são verdadeiras:
+
+```text
+mesma sala
+início_existente < fim_novo
+fim_existente > início_novo
+```
+
+Os intervalos são tratados como `[início, fim)`: o fim não ocupa o início do próximo horário.
+Assim, 14h–15h e 15h–16h são permitidos, mas 14h–15h e 14h30–15h30 conflitam.
+A regra também cobre reservas iguais, contidas, que envolvem outra reserva e que atravessam a meia-noite.
+Salas diferentes podem ter reservas simultâneas. A comparação usa os instantes em UTC por meio
+do `UtcDateTime` já implementado pelo grupo; não compara apenas o texto do horário ou seu fuso.
+
+O repositório `app/repositories/reservation_repository.py` executa a consulta de sobreposição
+e a inserção em um único `INSERT ... SELECT ... WHERE NOT EXISTS ... RETURNING`.
+O caso de uso mantém o controle da transação: confirma quando uma reserva foi inserida,
+faz rollback e responde 409 quando o intervalo está ocupado, e preserva o tratamento anterior
+dos demais erros de integridade. As validações de datas e o 404 para sala inexistente continuam
+na implementação do grupo.
+
+O projeto usa SQLite, que serializa escritas. A operação única evita a janela entre consultar
+e inserir no fluxo de cadastro da API. Esse comportamento é testado com duas requisições
+simultâneas, sessões independentes e um banco em arquivo, no modo DELETE do SQLite.
+Uma migração para outro SGBD exige revisar sua estratégia de concorrência; não há trigger
+que bloqueie inserções diretas fora deste fluxo.
+Referências: [isolamento do SQLite](https://www.sqlite.org/isolation.html) e
+[INSERT a partir de SELECT no SQLAlchemy](https://docs.sqlalchemy.org/en/20/tutorial/data_insert.html#insert-from-select).
+
+Nesta integração, todas as reservas presentes na tabela ocupam seu intervalo. Uma reserva
+removida deixa de bloquear o horário. Se o cancelamento do grupo mantiver registros com status
+de cancelado, será necessário acrescentar esse filtro à consulta de conflito e aos testes.
+A rota e as permissões de cancelamento não fazem parte desta alteração.
+
+```powershell
+python -m pytest tests/test_reservation_conflicts.py -v
+python -m pytest
+```
+
+A suíte de conflitos contém **10 cenários**:
+
+1. Reserva idêntica à existente.
+2. Sobreposição no início da reserva existente.
+3. Sobreposição no fim da reserva existente.
+4. Reserva contida no intervalo existente.
+5. Reserva consecutiva, começando quando a anterior termina.
+6. Mesmo intervalo em outra sala.
+7. Conflito solicitado por outro usuário.
+8. Mesmo instante informado com outro fuso horário.
+9. Cadastro válido após uma tentativa recusada por conflito.
+10. Duas requisições simultâneas: apenas uma reserva é gravada.
+
+Os testes também conferem a resposta HTTP e a persistência no banco. Os quatro primeiros
+cenários reutilizam uma função parametrizada; os demais são testes individuais.
+
+## Cancelamento de reservas
+
+`DELETE /api/reservations/{id}` cancela uma reserva e a remove do banco. Envie `Authorization: Bearer <access_token>`. A resposta de sucesso é HTTP 204 sem corpo, como nas demais exclusões.
+
+Somente o usuário dono da reserva ou um administrador pode cancelá-la. Reservas que já começaram não podem ser canceladas, preservando o histórico de uso da sala. O caso de uso `cancel_reservation`, em `app/usecases/reservation_usecases.py`, busca a reserva pelo `app/repositories/reservation_repository.py` e aplica essas regras antes de excluir.
+
+| Resultado | HTTP |
+| --- | --- |
+| Reserva cancelada | 204 |
+| Token ausente ou inválido | 401 |
+| Reserva de outro usuário, sem papel de administrador | 403 |
+| Reserva inexistente ou já cancelada | 404 |
+| Reserva que já começou | 409 |
+| Id não numérico | 422 |
+
+```powershell
+python -m pytest tests/test_reservation_cancel.py
+```
 
 ## **Fluxo de trabalho no Git**
 

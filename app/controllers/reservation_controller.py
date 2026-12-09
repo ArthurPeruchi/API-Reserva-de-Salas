@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, status
+from fastapi import APIRouter, Depends, Path, Response, status
 
 from app.controllers.dependencies import CurrentUser, DbSession, get_pagination
 from app.schemas.common import PaginationParams
@@ -24,6 +24,7 @@ def list_my_reservations(
     items, total = reservation_usecases.list_user_reservations(session, user.id, pagination)
     return {"items": items, "total": total, "page": pagination.page, "size": pagination.size}
 
+
 @router.get("/reservations/me/{reservation_id}", response_model=ReservationOut)
 def get_my_reservation(
     reservation_id: Annotated[int, Path(ge=1)],
@@ -31,3 +32,9 @@ def get_my_reservation(
     user: CurrentUser,
 ):
     return reservation_usecases.get_user_reservation(session, reservation_id, user.id)
+
+
+@router.delete("/reservations/{reservation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def cancel_reservation(reservation_id: int, session: DbSession, user: CurrentUser):
+    reservation_usecases.cancel_reservation(session, reservation_id, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
