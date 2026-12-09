@@ -69,6 +69,10 @@ python -m pytest -k jwt
 | `test_seed.py` | seed idempotente, sem duplicatas |
 | `test_jwt_service.py` | geração e validação dos tokens JWT |
 | `test_login.py` | login, proteção de rotas e erros 401/403 |
+| `test_register.py` | cadastro de usuários |
+| `test_reservation.py` | cadastro e consulta das reservas do usuário |
+| `test_reservation_conflicts.py` | regra de conflito de horário, inclusive concorrência |
+| `test_reservation_cancel.py` | cancelamento e permissões |
 
 Os testes não dependem do `.env`, porque o `tests/conftest.py` define um banco SQLite em memória e um `JWT_SECRET` de teste. O GitHub Actions roda a mesma suíte em todo pull request, e o merge só é liberado com o check **Testes** verde.
 
@@ -325,9 +329,20 @@ Nas rotas protegidas, envie `Authorization: Bearer <access_token>`. A dependênc
 
 Não há logout nem revogação: o token vale até expirar. A autenticação fica em `app/usecases/auth_usecases.py` e as rotas em `app/controllers/auth_controller.py`.
 
-## Cadastro de reservas — Semana 18
+## **Reservas**
 
-`POST /api/reservations` cadastra uma reserva para o usuário autenticado. Envie `Authorization: Bearer <access_token>` e um corpo como este, usando uma sala existente e datas futuras com fuso horário.
+Todas as rotas de reservas exigem `Authorization: Bearer <access_token>` (veja **Login de usuários**). O código fica em `app/controllers/reservation_controller.py`, `app/usecases/reservation_usecases.py` e `app/repositories/reservation_repository.py`.
+
+| Rota | O que faz | Sucesso |
+| --- | --- | --- |
+| `POST /api/reservations` | Cadastra uma reserva para o usuário autenticado | 201 |
+| `GET /api/reservations/me` | Lista paginada das reservas do usuário | 200 |
+| `GET /api/reservations/me/{reservation_id}` | Detalhe de uma reserva do usuário | 200 |
+| `DELETE /api/reservations/{reservation_id}` | Cancela (remove) uma reserva | 204 |
+
+### Cadastro
+
+Envie uma sala existente e datas futuras **com fuso horário**:
 
 ```json
 {
@@ -338,41 +353,37 @@ Não há logout nem revogação: o token vale até expirar. A autenticação fic
 }
 ```
 
-O usuário responsável vem do token validado e da consulta ao banco. O schema rejeita `user_id` enviado no corpo. O controller reutiliza `CurrentUser`, `DbSession`, `ReservationIn` e `ReservationOut` do grupo. O caso de uso em `app/usecases/reservation_usecases.py` verifica a existência da sala antes de gravar e confirma a transação. Uma falha de integridade provoca rollback e HTTP 409.
+O responsável vem do token; o schema rejeita `user_id` no corpo. Os horários são gravados em UTC e devolvidos em UTC, com `Z` (por exemplo, `17:00:00-03:00` volta como `20:00:00Z`). A conversão para o fuso local é responsabilidade do cliente.
 
 | Resultado | HTTP |
 | --- | --- |
-| Reserva cadastrada, com id, room_id, user_id, start, end e reason | 201 |
+| Reserva cadastrada (`id`, `room_id`, `user_id`, `start`, `end`, `reason`) | 201 |
 | Token ausente ou inválido | 401 |
 | Sala inexistente | 404 |
-| Alteração concorrente que impede a inserção por integridade | 409 |
+| Sala já reservada no intervalo, ou falha de integridade | 409 |
 | Campos inválidos, datas sem fuso, início no passado ou fim até o início | 422 |
 
-As validações e a normalização dos horários para UTC reutilizam a entrega da branch `feat/reservation-validation`. Esta implementação parte dessa branch, correspondente ao PR #11. O bloqueio de sobreposição está integrado ao cadastro nesta branch, conforme a regra descrita abaixo.
+### Conflitos de horário
 
-```powershell
-python -m pytest tests/test_reservation_create.py
+O cadastro retorna 409 (`"A sala já possui uma reserva nesse intervalo."`) quando há sobreposição na mesma sala, para qualquer usuário, inclusive administradores. Há conflito quando:
+
+```text
+mesma sala  E  início_existente < fim_novo  E  fim_existente > início_novo
 ```
 
-Os testes do cadastro verificam persistência, vínculo com o usuário autenticado, UTC, validação, autenticação, sala inexistente e recuperação após falha de integridade.
+Os intervalos são `[início, fim)`: 14h–15h e 15h–16h são permitidos; 14h–15h e 14h30–15h30 conflitam. Salas diferentes podem ter reservas simultâneas, e a comparação usa os instantes em UTC, não o texto do horário.
 
+A consulta de sobreposição e a inserção acontecem em um único `INSERT ... SELECT ... WHERE NOT EXISTS ... RETURNING`, sem janela entre verificar e gravar. O caso de uso confirma a transação quando a reserva é inserida e faz rollback com 409 quando o intervalo está ocupado. O SQLite serializa as escritas; uma migração para outro SGBD exige revisar essa estratégia de concorrência.
 
-## Consulta de reservas do usuário
+### Consulta do usuário
 
-As reservas do usuário autenticado podem ser consultadas em duas rotas, ambas exigindo o token Bearer descrito em **Login**:
+As rotas `/me` não recebem `user_id`: o filtro usa sempre o usuário do token. O detalhe de uma reserva inexistente ou de outro usuário (inclusive para administradores) retorna o mesmo 404, `"Reserva não encontrada."`, para não revelar quais ids existem.
 
-| Rota | Descrição |
-| --- | --- |
-| `GET /api/reservations/me` | Lista paginada das reservas do usuário |
-| `GET /api/reservations/me/{reservation_id}` | Detalhe de uma reserva do usuário |
-
-As rotas não recebem `user_id`: o filtro usa sempre o usuário do token, e um `user_id` enviado na query string é ignorado. Assim, um usuário nunca enxerga as reservas de outro, nem mesmo um administrador, que recebe o mesmo 404 de qualquer outro usuário.
-
-A listagem aceita `page` (a partir de 1) e `size`, cujos limites e valor padrão ficam em `app/schemas/common.py`. As reservas vêm da mais recente para a mais antiga pelo início (`start`), com o maior `id` primeiro em caso de empate, para que a paginação não repita nem pule itens. Uma página além do fim retorna HTTP 200 com `items` vazio, e o `total` permite calcular o número de páginas.
+A listagem usa o envelope padrão de paginação (veja **Padrão de respostas e erros**), com `page` a partir de 1 e `size` de 1 a 100 (padrão 10). A ordem é do início mais recente para o mais antigo, com o maior `id` primeiro em caso de empate. Uma página além do fim retorna 200 com `data` vazio.
 
 ```json
 {
-  "items": [
+  "data": [
     {
       "id": 12,
       "room_id": 3,
@@ -382,106 +393,29 @@ A listagem aceita `page` (a partir de 1) e `size`, cujos limites e valor padrão
       "reason": "Apresentação do projeto"
     }
   ],
-  "total": 1,
   "page": 1,
-  "size": 20
+  "size": 10,
+  "total": 1
 }
 ```
 
-O detalhe retorna HTTP 200 com os mesmos campos de cada item. Se o `id` não existir ou pertencer a outro usuário, a resposta é a mesma, HTTP 404 com "Reserva não encontrada.", para não revelar quais ids existem. Valores inválidos de `page`, `size` ou `reservation_id` (zero, negativo ou texto) retornam HTTP 422, e a ausência de token retorna HTTP 401, no mesmo formato de erro das demais rotas.
+Valores inválidos de `page`, `size` ou `reservation_id` retornam 422.
 
-A consulta ao banco fica em `app/repositories/reservation_repository.py`, as regras em `app/usecases/reservation_usecases.py` e as rotas em `app/controllers/reservation_controller.py`. O schema `ReservationPage` descreve o envelope da listagem, e `ReservationOut` descreve cada reserva.
+### Cancelamento
 
-Para testar pelo Swagger em `/docs`, faça o login, use o botão **Authorize** e crie uma reserva em `POST /api/reservations` antes de consultar as rotas acima.
-
-```powershell
-python -m pytest tests/test_reservations.py
-```
-
-## Conflitos de reservas — Semana 18 (Davi)
-
-O cadastro retorna HTTP 409 com `{"status": 409, "message": "A sala já possui uma reserva nesse intervalo."}`
-quando há sobreposição com uma reserva existente da mesma sala. A regra vale para qualquer usuário,
-inclusive administradores, e não depende do responsável pela reserva existente.
-
-Há conflito quando as três condições são verdadeiras:
-
-```text
-mesma sala
-início_existente < fim_novo
-fim_existente > início_novo
-```
-
-Os intervalos são tratados como `[início, fim)`: o fim não ocupa o início do próximo horário.
-Assim, 14h–15h e 15h–16h são permitidos, mas 14h–15h e 14h30–15h30 conflitam.
-A regra também cobre reservas iguais, contidas, que envolvem outra reserva e que atravessam a meia-noite.
-Salas diferentes podem ter reservas simultâneas. A comparação usa os instantes em UTC por meio
-do `UtcDateTime` já implementado pelo grupo; não compara apenas o texto do horário ou seu fuso.
-
-O repositório `app/repositories/reservation_repository.py` executa a consulta de sobreposição
-e a inserção em um único `INSERT ... SELECT ... WHERE NOT EXISTS ... RETURNING`.
-O caso de uso mantém o controle da transação: confirma quando uma reserva foi inserida,
-faz rollback e responde 409 quando o intervalo está ocupado, e preserva o tratamento anterior
-dos demais erros de integridade. As validações de datas e o 404 para sala inexistente continuam
-na implementação do grupo.
-
-O projeto usa SQLite, que serializa escritas. A operação única evita a janela entre consultar
-e inserir no fluxo de cadastro da API. Esse comportamento é testado com duas requisições
-simultâneas, sessões independentes e um banco em arquivo, no modo DELETE do SQLite.
-Uma migração para outro SGBD exige revisar sua estratégia de concorrência; não há trigger
-que bloqueie inserções diretas fora deste fluxo.
-Referências: [isolamento do SQLite](https://www.sqlite.org/isolation.html) e
-[INSERT a partir de SELECT no SQLAlchemy](https://docs.sqlalchemy.org/en/20/tutorial/data_insert.html#insert-from-select).
-
-Nesta integração, todas as reservas presentes na tabela ocupam seu intervalo. Uma reserva
-removida deixa de bloquear o horário. Se o cancelamento do grupo mantiver registros com status
-de cancelado, será necessário acrescentar esse filtro à consulta de conflito e aos testes.
-A rota e as permissões de cancelamento não fazem parte desta alteração.
-
-```powershell
-python -m pytest tests/test_reservation_conflicts.py -v
-python -m pytest
-```
-
-A suíte de conflitos contém **10 cenários**:
-
-1. Reserva idêntica à existente.
-2. Sobreposição no início da reserva existente.
-3. Sobreposição no fim da reserva existente.
-4. Reserva contida no intervalo existente.
-5. Reserva consecutiva, começando quando a anterior termina.
-6. Mesmo intervalo em outra sala.
-7. Conflito solicitado por outro usuário.
-8. Mesmo instante informado com outro fuso horário.
-9. Cadastro válido após uma tentativa recusada por conflito.
-10. Duas requisições simultâneas: apenas uma reserva é gravada.
-
-Os testes também conferem a resposta HTTP e a persistência no banco. Os quatro primeiros
-cenários reutilizam uma função parametrizada; os demais são testes individuais.
-
-## Cancelamento de reservas
-
-`DELETE /api/reservations/{id}` cancela uma reserva e a remove do banco. Envie `Authorization: Bearer <access_token>`. A resposta de sucesso é HTTP 204 sem corpo, como nas demais exclusões.
-
-Somente o usuário dono da reserva ou um administrador pode cancelá-la. Reservas que já começaram não podem ser canceladas, preservando o histórico de uso da sala. O caso de uso `cancel_reservation`, em `app/usecases/reservation_usecases.py`, busca a reserva pelo `app/repositories/reservation_repository.py` e aplica essas regras antes de excluir.
+Somente o dono da reserva ou um administrador pode cancelá-la, e uma reserva que já começou não pode ser cancelada, para preservar o histórico de uso da sala. A reserva é removida do banco, então o horário volta a ficar livre.
 
 | Resultado | HTTP |
 | --- | --- |
-| Reserva cancelada | 204 |
+| Reserva cancelada (sem corpo) | 204 |
 | Token ausente ou inválido | 401 |
 | Reserva de outro usuário, sem papel de administrador | 403 |
 | Reserva inexistente ou já cancelada | 404 |
 | Reserva que já começou | 409 |
 | Id não numérico | 422 |
 
-```powershell
-python -m pytest tests/test_reservation_cancel.py
-```
-
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
 - Commits pequenos, com mensagem descritiva.
 - Pull Request revisado por outro membro antes de ir para a `main`.
-
-
