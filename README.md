@@ -356,8 +356,53 @@ python -m pytest tests/test_reservation_create.py
 
 Os testes do cadastro verificam persistência, vínculo com o usuário autenticado, UTC, validação, autenticação, sala inexistente e recuperação após falha de integridade.
 
+
+## Consulta de reservas do usuário
+
+As reservas do usuário autenticado podem ser consultadas em duas rotas, ambas exigindo o token Bearer descrito em **Login**:
+
+| Rota | Descrição |
+| --- | --- |
+| `GET /api/reservations/me` | Lista paginada das reservas do usuário |
+| `GET /api/reservations/me/{reservation_id}` | Detalhe de uma reserva do usuário |
+
+As rotas não recebem `user_id`: o filtro usa sempre o usuário do token, e um `user_id` enviado na query string é ignorado. Assim, um usuário nunca enxerga as reservas de outro, nem mesmo um administrador, que recebe o mesmo 404 de qualquer outro usuário.
+
+A listagem aceita `page` (a partir de 1) e `size`, cujos limites e valor padrão ficam em `app/schemas/common.py`. As reservas vêm da mais recente para a mais antiga pelo início (`start`), com o maior `id` primeiro em caso de empate, para que a paginação não repita nem pule itens. Uma página além do fim retorna HTTP 200 com `items` vazio, e o `total` permite calcular o número de páginas.
+
+```json
+{
+  "items": [
+    {
+      "id": 12,
+      "room_id": 3,
+      "user_id": 1,
+      "start": "2026-12-15T14:00:00Z",
+      "end": "2026-12-15T15:00:00Z",
+      "reason": "Apresentação do projeto"
+    }
+  ],
+  "total": 1,
+  "page": 1,
+  "size": 20
+}
+```
+
+O detalhe retorna HTTP 200 com os mesmos campos de cada item. Se o `id` não existir ou pertencer a outro usuário, a resposta é a mesma, HTTP 404 com "Reserva não encontrada.", para não revelar quais ids existem. Valores inválidos de `page`, `size` ou `reservation_id` (zero, negativo ou texto) retornam HTTP 422, e a ausência de token retorna HTTP 401, no mesmo formato de erro das demais rotas.
+
+A consulta ao banco fica em `app/repositories/reservation_repository.py`, as regras em `app/usecases/reservation_usecases.py` e as rotas em `app/controllers/reservation_controller.py`. O schema `ReservationPage` descreve o envelope da listagem, e `ReservationOut` descreve cada reserva.
+
+Para testar pelo Swagger em `/docs`, faça o login, use o botão **Authorize** e crie uma reserva em `POST /api/reservations` antes de consultar as rotas acima.
+
+```powershell
+python -m pytest tests/test_reservations.py
+```
+
+
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
 - Commits pequenos, com mensagem descritiva.
 - Pull Request revisado por outro membro antes de ir para a `main`.
+
+
