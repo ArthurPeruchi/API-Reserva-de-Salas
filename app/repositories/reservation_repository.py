@@ -28,3 +28,7 @@ def create_if_available(
     )).where(~overlapping)
     statement = insert(Reservation).from_select(list(values), candidate).returning(Reservation)
     return session.scalar(statement)
+
+
+def get_reservation(session: Session, reservation_id: int) -> Reservation | None:
+    return session.get(Reservation, reservation_id)

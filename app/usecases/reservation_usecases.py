@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
+
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.exceptions import ConflictError
-from app.models import Reservation
+from app.exceptions import ConflictError, ForbiddenError, NotFoundError
+from app.models import Reservation, User
 from app.repositories import reservation_repository
 from app.schemas.reservation import ReservationIn
 from app.usecases import room_usecases
@@ -29,3 +31,18 @@ def create_reservation(session: Session, data: ReservationIn, user_id: int) -> R
 
     session.refresh(reservation)
     return reservation
+
+
+def cancel_reservation(session: Session, reservation_id: int, user: User) -> None:
+    reservation = reservation_repository.get_reservation(session, reservation_id)
+    if reservation is None:
+        raise NotFoundError("Reserva não encontrada.")
+
+    if reservation.user_id != user.id and user.role != "admin":
+        raise ForbiddenError("Você só pode cancelar suas próprias reservas.")
+
+    if reservation.start <= datetime.now(timezone.utc):
+        raise ConflictError("Não é possível cancelar uma reserva que já começou.")
+
+    session.delete(reservation)
+    session.commit()
