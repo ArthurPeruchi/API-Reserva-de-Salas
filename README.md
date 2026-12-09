@@ -356,6 +356,25 @@ python -m pytest tests/test_reservation_create.py
 
 Os testes do cadastro verificam persistência, vínculo com o usuário autenticado, UTC, validação, autenticação, sala inexistente e recuperação após falha de integridade.
 
+## Cancelamento de reservas
+
+`DELETE /api/reservations/{id}` cancela uma reserva e a remove do banco. Envie `Authorization: Bearer <access_token>`. A resposta de sucesso é HTTP 204 sem corpo, como nas demais exclusões.
+
+Somente o usuário dono da reserva ou um administrador pode cancelá-la. Reservas que já começaram não podem ser canceladas, preservando o histórico de uso da sala. O caso de uso `cancel_reservation`, em `app/usecases/reservation_usecases.py`, busca a reserva pelo `app/repositories/reservation_repository.py` e aplica essas regras antes de excluir.
+
+| Resultado | HTTP |
+| --- | --- |
+| Reserva cancelada | 204 |
+| Token ausente ou inválido | 401 |
+| Reserva de outro usuário, sem papel de administrador | 403 |
+| Reserva inexistente ou já cancelada | 404 |
+| Reserva que já começou | 409 |
+| Id não numérico | 422 |
+
+```powershell
+python -m pytest tests/test_reservation_cancel.py
+```
+
 ## **Fluxo de trabalho no Git**
 
 - Uma branch por tarefa (`feat/db-migrations`, `feat/seed`, `feat/rooms-crud`, ...).
