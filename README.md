@@ -147,7 +147,7 @@ Exemplo de cadastro, com uma sala existente e datas futuras **com fuso horário*
 - **Responsável:** vem do token; `user_id` no corpo é rejeitado.
 - **Conflito:** há conflito (409) quando a sala já tem uma reserva com `início_existente < fim_novo` e `fim_existente > início_novo`. Os intervalos são `[início, fim)`, então 14h–15h e 15h–16h são permitidos. A regra vale para qualquer usuário, inclusive administradores. A verificação e a inserção acontecem em um único `INSERT ... SELECT ... WHERE NOT EXISTS`, sem janela entre consultar e gravar.
 - **Consulta:** as rotas `/me` usam sempre o usuário do token. Reserva inexistente ou de outro usuário (mesmo para administrador) retorna 404 "Reserva não encontrada.". A listagem segue o padrão de paginação e vem do início mais recente para o mais antigo.
-- **Cancelamento:** só o dono ou um administrador pode cancelar, e uma reserva que já começou não pode ser cancelada (409). A reserva é removida do banco.
+- **Cancelamento:** só o dono ou um administrador pode cancelar. O dono só cancela reservas que ainda não começaram (409 se já começou); o administrador cancela qualquer uma, inclusive em andamento ou finalizada, o que também permite excluir salas com histórico. A reserva é removida do banco.
 
 **Erros**
 
