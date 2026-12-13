@@ -56,10 +56,12 @@ def cancel_reservation(session: Session, reservation_id: int, user: User) -> Non
     if reservation is None:
         raise NotFoundError("Reserva não encontrada.")
 
-    if reservation.user_id != user.id and user.role != "admin":
+    is_admin = user.role == "admin"
+
+    if reservation.user_id != user.id and not is_admin:
         raise ForbiddenError("Você só pode cancelar suas próprias reservas.")
 
-    if reservation.start <= datetime.now(timezone.utc):
+    if not is_admin and reservation.start <= datetime.now(timezone.utc):
         raise ConflictError("Não é possível cancelar uma reserva que já começou.")
 
     session.delete(reservation)

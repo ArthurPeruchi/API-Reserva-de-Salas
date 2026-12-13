@@ -118,6 +118,44 @@ def test_cannot_cancel_reservation_that_already_started(
     }
     assert _count_reservations(db_session) == 1
 
+@pytest.mark.parametrize("start_offset, end_offset", [
+    (timedelta(minutes=-30), timedelta(minutes=30)),
+    (timedelta(hours=-3), timedelta(hours=-2)),
+])
+def test_admin_cancels_reservation_that_already_started(
+    client, db_session, cancel_setup, start_offset, end_offset,
+):
+    _, _, admin, _, reservation = cancel_setup
+    now = datetime.now(timezone.utc)
+    reservation.start = now + start_offset
+    reservation.end = now + end_offset
+    db_session.commit()
+
+    response = client.delete(f"/api/reservations/{reservation.id}", headers=_headers(admin))
+
+    assert response.status_code == 204
+    assert _count_reservations(db_session) == 0
+
+
+def test_room_can_be_deleted_after_admin_cancels_finished_reservation(
+    client, db_session, cancel_setup,
+):
+    _, _, admin, room, reservation = cancel_setup
+    now = datetime.now(timezone.utc)
+    reservation.start = now - timedelta(hours=3)
+    reservation.end = now - timedelta(hours=2)
+    db_session.commit()
+    room_url = f"/api/rooms/{room.id}"
+
+    blocked = client.delete(room_url, headers=_headers(admin))
+    assert blocked.status_code == 409
+    assert blocked.json() == {"status": 409, "message": "A sala possui reservas."}
+
+    cancelled = client.delete(f"/api/reservations/{reservation.id}", headers=_headers(admin))
+    assert cancelled.status_code == 204
+
+    assert client.delete(room_url, headers=_headers(admin)).status_code == 204
+
 
 @pytest.mark.parametrize("authorization", [None, "Basic abc", "Bearer invalido"])
 def test_cancel_requires_valid_token(client, db_session, cancel_setup, authorization):
